@@ -32,6 +32,7 @@ td input{width:100%;padding:10px;border:1px solid #d5dbe5;border-radius:8px;font
 <h1>🏰 BOT STOCK</h1>
 <p>Unggah semua screenshot laporan anggota. Aplikasi menggabungkan semuanya menjadi satu total Food, Wood, Stone, dan Gold.</p>
 </header>
+
 <section class="card">
 <h3>1. Pilih screenshot</h3>
 <p class="muted">Bisa pilih banyak gambar sekaligus. Tidak ada batas jumlah screenshot.</p>
@@ -44,11 +45,13 @@ td input{width:100%;padding:10px;border:1px solid #d5dbe5;border-radius:8px;font
 </div>
 <div id="status" class="status" aria-live="polite"></div>
 </section>
+
 <section class="card">
 <h3>2. Hasil total gabungan</h3>
 <p class="muted">Setelah pembacaan selesai, semua laporan dari seluruh screenshot langsung dijumlahkan menjadi satu angka untuk setiap sumber daya.</p>
 <div id="statusCalc" class="status">Pilih screenshot lalu tekan Baca screenshot otomatis.</div>
 </section>
+
 <section class="card" id="results">
 <h3>3. Total gabungan seluruh screenshot</h3>
 <table>
@@ -58,11 +61,15 @@ td input{width:100%;padding:10px;border:1px solid #d5dbe5;border-radius:8px;font
 <p class="muted">Ini satu total gabungan dari semua laporan pada semua screenshot. Aplikasi tidak menampilkan total terpisah per screenshot. Penghitungan baru menggantikan hasil sebelumnya.</p>
 <div class="actions"><button class="secondary" id="copyBtn">Salin laporan</button></div>
 </section>
+
 <div id="rowsWrap" hidden></div>
 <footer>Data gambar diproses di browser perangkat ini. Jangan tutup halaman saat OCR sedang berjalan.</footer>
+
 <script>
-const filesEl=document.getElementById('files'), preview=document.getElementById('preview'), statusEl=document.getElementById('status');
-let files=[], rows=[], lastReport='';
+const filesEl=document.getElementById('files');
+const preview=document.getElementById('preview');
+const statusEl=document.getElementById('status');
+let files=[],rows=[],lastReport='';
 const names=['Food','Wood','Stone','Gold'];
 const fmt=n=>Number(n||0).toLocaleString('en-US');
 
@@ -70,61 +77,74 @@ filesEl.addEventListener('change',()=>{
   files=Array.from(filesEl.files||[]);
   preview.innerHTML='';
   files.forEach((f,i)=>{
-    let u=URL.createObjectURL(f),d=document.createElement('div');
+    const u=URL.createObjectURL(f);
+    const d=document.createElement('div');
     d.className='thumb';
-    d.innerHTML=`<img src="${u}"><div>${i+1}. ${escapeHtml(f.name)}</div>`;
+    d.innerHTML=`<img src="${u}" alt=""><div>${i+1}. ${escapeHtml(f.name)}</div>`;
     preview.appendChild(d);
   });
   document.getElementById('readBtn').disabled=!files.length;
   statusEl.textContent=files.length?`${files.length} screenshot dipilih.`:'';
 });
+
 function escapeHtml(s){
   return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
+
 function addRow(vals=['','','',''],source='Manual'){
-  rows.push({vals,source});renderRows();
+  rows.push({vals,source});
+  renderRows();
 }
+
 function renderRows(){
-  let w=document.getElementById('rowsWrap');
+  const w=document.getElementById('rowsWrap');
   if(!rows.length){
     w.innerHTML='<p class="muted">Belum ada baris. Baca screenshot atau tambah baris manual.</p>';
     return;
   }
   w.innerHTML='';
   rows.forEach((r,i)=>{
-    let box=document.createElement('div');
+    const box=document.createElement('div');
     box.style.cssText='border-top:1px solid #edf0f4;padding:12px 0';
-    let heading=document.createElement('div');
+    const heading=document.createElement('div');
     heading.style.cssText='font-size:13px;color:#677184;margin-bottom:7px';
     heading.textContent=`Screenshot/baris ${i+1} · ${r.source}`;
     box.appendChild(heading);
-    let table=document.createElement('table');
+    const table=document.createElement('table');
     table.innerHTML='<thead><tr>'+names.map(n=>`<th>${n}</th>`).join('')+'</tr></thead>';
-    let tr=document.createElement('tr');
+    const tr=document.createElement('tr');
     r.vals.forEach((v,j)=>{
-      let td=document.createElement('td'),inp=document.createElement('input');
-      inp.inputMode='decimal';inp.placeholder='0 / 1.25B';inp.value=v;
-      inp.addEventListener('input',()=>r.vals[j]=inp.value);
-      td.appendChild(inp);tr.appendChild(td);
+      const td=document.createElement('td');
+      const inp=document.createElement('input');
+      inp.inputMode='decimal';
+      inp.placeholder='0 / 1.25B';
+      inp.value=v;
+      inp.addEventListener('input',()=>{r.vals[j]=inp.value;});
+      td.appendChild(inp);
+      tr.appendChild(td);
     });
-    table.appendChild(tr);box.appendChild(table);
-    let del=document.createElement('button');
-    del.className='danger';del.textContent='Hapus baris';
+    table.appendChild(tr);
+    box.appendChild(table);
+    const del=document.createElement('button');
+    del.className='danger';
+    del.textContent='Hapus baris';
     del.style.cssText='padding:7px 10px;font-size:13px;margin-top:7px';
-    del.onclick=()=>{rows.splice(i,1);renderRows()};
-    box.appendChild(del);w.appendChild(box);
+    del.onclick=()=>{rows.splice(i,1);renderRows();};
+    box.appendChild(del);
+    w.appendChild(box);
   });
 }
-/* Dukungan angka biasa serta akhiran K, M, dan B. Contoh: 850K, 25.5M, 1.25B. */
+
+/* Dukungan angka biasa serta akhiran K, M, dan B. */
 function parseNumToken(token){
   let t=String(token??'').toUpperCase().trim().replace(/\s+/g,'');
   if(!t)return 0;
   let mult=1;
-  if(/[B]$/.test(t)){mult=1e9;t=t.slice(0,-1)}
-  else if(/[M]$/.test(t)){mult=1e6;t=t.slice(0,-1)}
-  else if(/[K]$/.test(t)){mult=1e3;t=t.slice(0,-1)}
+  if(/[B]$/.test(t)){mult=1e9;t=t.slice(0,-1);}
+  else if(/[M]$/.test(t)){mult=1e6;t=t.slice(0,-1);}
+  else if(/[K]$/.test(t)){mult=1e3;t=t.slice(0,-1);}
   if(mult!==1){
-    if(t.includes(',') && !t.includes('.')) t=t.replace(',', '.');
+    if(t.includes(',')&&!t.includes('.'))t=t.replace(',','.');
     else t=t.replace(/,/g,'');
   }else{
     t=t.replace(/[.,]/g,'');
@@ -132,6 +152,7 @@ function parseNumToken(token){
   const n=Number(t);
   return Number.isFinite(n)&&n>=0?Math.round(n*mult):0;
 }
+
 function resourceIndex(line){
   const raw=(line||'').toLowerCase().replace(/0/g,'o').replace(/1/g,'i');
   const compact=raw.replace(/[^a-z]/g,'');
@@ -139,9 +160,10 @@ function resourceIndex(line){
     if(word===target)return true;
     if(Math.abs(word.length-target.length)>1)return false;
     let i=0,j=0,edits=0;
-    while(i<word.length && j<target.length){
+    while(i<word.length&&j<target.length){
       if(word[i]===target[j]){i++;j++;continue;}
-      edits++;if(edits>1)return false;
+      edits++;
+      if(edits>1)return false;
       if(word.length>target.length)i++;
       else if(target.length>word.length)j++;
       else{i++;j++;}
@@ -156,13 +178,31 @@ function resourceIndex(line){
   if(/emas|gold/.test(compact))return 3;
   return -1;
 }
+
+/*
+ * Perbaikan OCR B -> 8:
+ * Pada laporan game, baris sumber daya biasanya berisi angka "Dari Item"
+ * dalam satuan M dan angka "Sumber Daya Total" dalam satuan B.
+ * Jika OCR membaca total seperti 1.18 atau 1.08 setelah angka M,
+ * huruf B yang keliru dibaca 8 dikembalikan menjadi B.
+ */
 function numbers(line){
-  const matches=line.match(/\d[\d.,]*\s*[BMK]?/gi)||[];
-  return matches.map(parseNumToken).filter(x=>x>0);
+  const matches=String(line||'').match(/\d[\d.,]*\s*[BMK]?/gi)||[];
+  return matches.map((raw,i)=>{
+    let token=raw.trim().toUpperCase().replace(/\s+/g,'');
+    const previousHasUnit=matches.slice(0,i).some(m=>/[MK]$/i.test(m.trim()));
+    const looksLikeMisreadB=/^\d+[.,]\d+8$/.test(token);
+    if(i===matches.length-1&&previousHasUnit&&looksLikeMisreadB){
+      token=token.slice(0,-1)+'B';
+    }
+    return parseNumToken(token);
+  }).filter(x=>x>0);
 }
+
 function extractReports(text){
   const lines=text.split(/\n/).map(x=>x.trim()).filter(Boolean);
-  let reports=[],current=null;
+  const reports=[];
+  let current=null;
   for(const line of lines){
     const idx=resourceIndex(line);
     if(idx<0)continue;
@@ -173,39 +213,46 @@ function extractReports(text){
     }
     if(!current)current={vals:['','','','']};
     if(ns.length)current.vals[idx]=String(ns[ns.length-1]);
-    if(idx===3){reports.push(current);current=null}
+    if(idx===3){reports.push(current);current=null;}
   }
   if(current&&current.vals.some(v=>v!==''))reports.push(current);
   return reports.filter(r=>r.vals.some(v=>v!==''));
 }
+
 function scoreOCR(text){
   const labels=(text.match(/food|fod|fo0d|tood|kayu|kay|wood|stone|ston|batu|emas|gold/gi)||[]).length;
   const total=(text.match(/sumber daya total/gi)||[]).length;
   return labels*3+total*2;
 }
+
 async function recognizeBest(file,onProgress){
   const bitmap=await createImageBitmap(file);
-  const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+  const canvas=document.createElement('canvas');
+  const ctx=canvas.getContext('2d');
   const candidates=[];
   for(const angle of [0,90,270]){
     const rad=angle*Math.PI/180;
     canvas.width=(angle%180===0)?bitmap.width:bitmap.height;
     canvas.height=(angle%180===0)?bitmap.height:bitmap.width;
-    ctx.save();ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate(rad);
-    ctx.drawImage(bitmap,-bitmap.width/2,-bitmap.height/2);ctx.restore();
+    ctx.save();
+    ctx.translate(canvas.width/2,canvas.height/2);
+    ctx.rotate(rad);
+    ctx.drawImage(bitmap,-bitmap.width/2,-bitmap.height/2);
+    ctx.restore();
     const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
     const result=await Tesseract.recognize(blob,'eng+ind',{
-      logger:m=>{if(m.status==='recognizing text')onProgress?.(Math.round(m.progress*100))}
+      logger:m=>{if(m.status==='recognizing text')onProgress?.(Math.round(m.progress*100));}
     });
     candidates.push({text:result.data.text,score:scoreOCR(result.data.text)});
   }
   candidates.sort((a,b)=>b.score-a.score);
   return candidates[0].text;
 }
+
 document.getElementById('readBtn').onclick=async()=>{
   const btn=document.getElementById('readBtn');
   const calcStatus=document.getElementById('statusCalc');
-  if(!files.length){statusEl.textContent='Pilih screenshot terlebih dahulu.';return}
+  if(!files.length){statusEl.textContent='Pilih screenshot terlebih dahulu.';return;}
   btn.disabled=true;
   rows=[];
   document.getElementById('results').style.display='none';
@@ -231,27 +278,39 @@ document.getElementById('readBtn').onclick=async()=>{
     console.error(e);
     statusEl.textContent='Pembacaan gagal: '+(e?.message||String(e));
     calcStatus.textContent='OCR gagal dijalankan. Pastikan internet aktif dan coba muat ulang halaman. Jika masih gagal, kirim foto pesan ini.';
-  }finally{btn.disabled=false}
+  }finally{btn.disabled=false;}
 };
+
 document.getElementById('clearBtn').onclick=()=>{
-  files=[];filesEl.value='';preview.innerHTML='';
+  files=[];
+  filesEl.value='';
+  preview.innerHTML='';
   statusEl.textContent='Pilihan screenshot dihapus.';
   document.getElementById('statusCalc').textContent='Pilih screenshot lalu tekan Baca screenshot otomatis.';
   document.getElementById('results').style.display='none';
   document.getElementById('readBtn').disabled=true;
 };
+
 function calculateTotals(){
   const sums=[0,0,0,0];
   rows.forEach(r=>r.vals.forEach((v,i)=>sums[i]+=parseNumToken(v)));
-  const tbody=document.getElementById('totals');tbody.innerHTML='';
+  const tbody=document.getElementById('totals');
+  tbody.innerHTML='';
   names.forEach((n,i)=>{
-    let tr=document.createElement('tr'),a=document.createElement('td'),b=document.createElement('td');
-    a.className='resource';a.textContent=n;b.className='total';b.textContent=fmt(sums[i]);
-    tr.append(a,b);tbody.appendChild(tr);
+    const tr=document.createElement('tr');
+    const a=document.createElement('td');
+    const b=document.createElement('td');
+    a.className='resource';
+    a.textContent=n;
+    b.className='total';
+    b.textContent=fmt(sums[i]);
+    tr.append(a,b);
+    tbody.appendChild(tr);
   });
   lastReport='BOT STOCK\n'+names.map((n,i)=>`${n}: ${fmt(sums[i])}`).join('\n');
   document.getElementById('results').style.display='block';
 }
+
 document.getElementById('copyBtn').onclick=async()=>{
   if(lastReport){
     await navigator.clipboard.writeText(lastReport);
@@ -259,8 +318,9 @@ document.getElementById('copyBtn').onclick=async()=>{
   }
 };
 </script>
+
 <script>
-if('serviceWorker' in navigator && (location.protocol==='https:'||location.hostname==='localhost')){
+if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost')){
   window.addEventListener('load',()=>{
     navigator.serviceWorker.register('./sw.js').catch(err=>console.warn('Service worker gagal:',err));
   });
