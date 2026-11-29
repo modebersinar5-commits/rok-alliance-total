@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>RoK Alliance Total</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#2457c5">
+<meta name="description" content="Penghitung gabungan sumber daya Rise of Kingdoms">
+<link rel="icon" href="icon-192.png">
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#202635;background:#f3f5f9}
+*{box-sizing:border-box}body{margin:0;padding:16px;max-width:760px;margin:auto}
+header{padding:18px 4px 10px}h1{font-size:25px;margin:0 0 6px}p{line-height:1.45;color:#5e6675;margin:6px 0}
+.card{background:white;border:1px solid #e1e5ed;border-radius:16px;padding:16px;margin:12px 0;box-shadow:0 2px 8px #18243a0a}
+button,.filebtn{border:0;border-radius:12px;padding:13px 16px;font-size:16px;font-weight:650;background:#2457c5;color:white;cursor:pointer;display:inline-block}
+button:disabled{opacity:.5}.secondary{background:#e9eef9;color:#23437f}.danger{background:#fff0ef;color:#a12c27}
+input[type=file]{display:none}.muted{font-size:13px;color:#737d8e}.status{margin-top:10px;font-size:14px;color:#34518c}
+#preview{display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr));gap:8px;margin-top:12px}
+.thumb{border:1px solid #e0e4ec;border-radius:10px;padding:6px;font-size:12px;overflow:hidden}
+.thumb img{width:100%;height:90px;object-fit:contain;background:#f5f6f8;border-radius:6px}
+table{width:100%;border-collapse:collapse;margin-top:10px}th,td{padding:9px 5px;border-bottom:1px solid #edf0f4;text-align:left;font-size:14px}th{color:#687184}
+td input{width:100%;padding:10px;border:1px solid #d5dbe5;border-radius:8px;font-size:16px}
+.total{font-size:20px;font-weight:750;text-align:right;font-variant-numeric:tabular-nums}
+.resource{font-weight:650}.actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:12px}
+#results{display:none}.warning{background:#fff8e7;border-radius:10px;padding:10px;color:#73541a;font-size:13px}
+footer{font-size:12px;color:#7a8290;text-align:center;padding:20px}
+</style>
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
+</head>
+<body>
+<header>
+<h1>🏰 RoK Alliance Total</h1>
+<p>Unggah semua screenshot laporan anggota. Aplikasi menggabungkan semuanya menjadi satu total Food, Wood, Stone, dan Gold.</p>
+</header>
+<section class="card">
+<h3>1. Pilih screenshot</h3>
+<p class="muted">Bisa pilih banyak gambar sekaligus. Tidak ada batas jumlah screenshot.</p>
+<label class="filebtn" for="files">＋ Pilih screenshot</label>
+<input id="files" type="file" accept="image/*" multiple>
+<div id="preview"></div>
+<div class="actions">
+<button id="readBtn" disabled>🔎 Baca screenshot otomatis</button>
+<button class="secondary" id="clearBtn">Hapus pilihan</button>
+</div>
+<div id="status" class="status" aria-live="polite"></div>
+</section>
+<section class="card">
+<h3>2. Hasil total gabungan</h3>
+<p class="muted">Setelah pembacaan selesai, semua laporan dari seluruh screenshot langsung dijumlahkan menjadi satu angka untuk setiap sumber daya.</p>
+<div id="statusCalc" class="status">Pilih screenshot lalu tekan Baca screenshot otomatis.</div>
+</section>
+<section class="card" id="results">
+<h3>3. Total gabungan seluruh screenshot</h3>
+<table>
+<thead><tr><th>Sumber daya</th><th style="text-align:right">Total</th></tr></thead>
+<tbody id="totals"></tbody>
+</table>
+<p class="muted">Ini satu total gabungan dari semua laporan pada semua screenshot. Aplikasi tidak menampilkan total terpisah per screenshot. Penghitungan baru menggantikan hasil sebelumnya.</p>
+<div class="actions"><button class="secondary" id="copyBtn">Salin laporan</button></div>
+</section>
+<div id="rowsWrap" hidden></div>
+<footer>Data gambar diproses di browser perangkat ini. Jangan tutup halaman saat OCR sedang berjalan.</footer>
+<script>
+const filesEl=document.getElementById('files'), preview=document.getElementById('preview'), statusEl=document.getElementById('status');
+let files=[], rows=[], lastReport='';
+const names=['Food','Wood','Stone','Gold'];
+const fmt=n=>Number(n||0).toLocaleString('en-US');
+filesEl.addEventListener('change',()=>{
+  files=Array.from(filesEl.files||[]);
+  preview.innerHTML='';
+  files.forEach((f,i)=>{let u=URL.createObjectURL(f),d=document.createElement('div');d.className='thumb';d.innerHTML=`<img src="${u}"><div>${i+1}. ${escapeHtml(f.name)}</div>`;preview.appendChild(d)});
+  document.getElementById('readBtn').disabled=!files.length;
+  statusEl.textContent=files.length?`${files.length} screenshot dipilih.`:'';
+});
+function escapeHtml(s){return s.replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function addRow(vals=['','','',''],source='Manual'){
+  rows.push({vals,source});renderRows();
+}
+function renderRows(){
+ let w=document.getElementById('rowsWrap');
+ if(!rows.length){w.innerHTML='<p class="muted">Belum ada baris. Baca screenshot atau tambah baris manual.</p>';return}
+ w.innerHTML='';
+ rows.forEach((r,i)=>{
+  let box=document.createElement('div');box.style.cssText='border-top:1px solid #edf0f4;padding:12px 0';
+  let heading=document.createElement('div');heading.style.cssText='font-size:13px;color:#677184;margin-bottom:7px';heading.textContent=`Screenshot/baris ${i+1} · ${r.source}`;
+  box.appendChild(heading);
+  let table=document.createElement('table');table.innerHTML='<thead><tr>'+names.map(n=>`<th>${n}</th>`).join('')+'</tr></thead>';
+  let tr=document.createElement('tr');
+  r.vals.forEach((v,j)=>{let td=document.createElement('td'),inp=document.createElement('input');inp.inputMode='numeric';inp.placeholder='0';inp.value=v;inp.addEventListener('input',()=>r.vals[j]=inp.value);td.appendChild(inp);tr.appendChild(td)});
+  table.appendChild(tr);box.appendChild(table);
+  let del=document.createElement('button');del.className='danger';del.textContent='Hapus baris';del.style.cssText='padding:7px 10px;font-size:13px;margin-top:7px';del.onclick=()=>{rows.splice(i,1);renderRows()};box.appendChild(del);w.appendChild(box);
+ });
+}
+function parseNumToken(token){
+ let t=(token||'').toUpperCase().replace(/\s/g,'');
+ let mult=1;
+ if(t.endsWith('M')){mult=1000000;t=t.slice(0,-1)}
+ else if(t.endsWith('K')){mult=1000;t=t.slice(0,-1)}
+ // Angka bersufiks M/K dapat memakai koma atau titik sebagai desimal.
+ if(mult!==1){
+   if(t.includes(',') && !t.includes('.')) t=t.replace(',', '.');
+   else t=t.replace(/,/g,'');
+ } else {
+   // Tanpa suffix, titik/koma dianggap pemisah ribuan.
+   t=t.replace(/[.,]/g,'');
+ }
+ const n=Number(t);
+ return Number.isFinite(n)?Math.round(n*mult):0;
+}
+function resourceIndex(line){
+ // OCR kadang salah membaca satu huruf pada label, terutama Food.
+ const raw=(line||'').toLowerCase().replace(/0/g,'o').replace(/1/g,'i');
+ const compact=raw.replace(/[^a-z]/g,'');
+ const near=(word,target)=>{
+   if(word===target)return true;
+   if(Math.abs(word.length-target.length)>1)return false;
+   let i=0,j=0,edits=0;
+   while(i<word.length && j<target.length){
+     if(word[i]===target[j]){i++;j++;continue;}
+     edits++; if(edits>1)return false;
+     if(word.length>target.length)i++; else if(target.length>word.length)j++; else {i++;j++;}
+   }
+   if(i<word.length||j<target.length)edits++;
+   return edits<=1;
+ };
+ const tokens=raw.split(/[^a-z]+/).filter(Boolean);
+ if(/makanan/.test(compact)||tokens.some(t=>near(t,'food'))||/f[o0]{1,2}d/.test(compact))return 0;
+ if(/wood|kayu|kay|kaw/.test(compact))return 1;
+ if(/stone|ston|batu/.test(compact))return 2;
+ if(/emas|gold/.test(compact))return 3;
+ return -1;
+}
+function numbers(line){
+ const matches=line.match(/\d[\d.,]*\s*[MK]?/gi)||[];
+ return matches.map(parseNumToken).filter(x=>x>0);
+}
+function extractReports(text){
+ const lines=text.split(/\n/).map(x=>x.trim()).filter(Boolean);
+ let reports=[], current=null;
+ for(const line of lines){
+   const idx=resourceIndex(line);
+   if(idx<0) continue;
+   const ns=numbers(line);
+   if(idx===0){
+     if(current && current.vals.some(v=>v!=='')) reports.push(current);
+     current={vals:['','','','']};
+   }
+   if(!current) current={vals:['','','','']};
+   if(ns.length) current.vals[idx]=String(ns[ns.length-1]);
+   if(idx===3){reports.push(current);current=null}
+ }
+ if(current && current.vals.some(v=>v!==''))reports.push(current);
+ return reports.filter(r=>r.vals.some(v=>v!==''));
+}
+function scoreOCR(text){
+ const labels=(text.match(/food|fod|fo0d|tood|kayu|kay|wood|stone|ston|batu|emas|gold/gi)||[]).length;
+ const total=(text.match(/sumber daya total/gi)||[]).length;
+ return labels*3+total*2;
+}
+async function recognizeBest(file,onProgress){
+ const bitmap=await createImageBitmap(file);
+ const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d');
+ const candidates=[];
+ for(const angle of [0,90,270]){
+  const rad=angle*Math.PI/180;
+  canvas.width=(angle%180===0)?bitmap.width:bitmap.height;
+  canvas.height=(angle%180===0)?bitmap.height:bitmap.width;
+  ctx.save();ctx.translate(canvas.width/2,canvas.height/2);ctx.rotate(rad);
+  ctx.drawImage(bitmap,-bitmap.width/2,-bitmap.height/2);ctx.restore();
+  const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+  const result=await Tesseract.recognize(blob,'eng+ind',{logger:m=>{if(m.status==='recognizing text')onProgress?.(Math.round(m.progress*100))}});
+  candidates.push({text:result.data.text,score:scoreOCR(result.data.text)});
+ }
+ candidates.sort((a,b)=>b.score-a.score);
+ return candidates[0].text;
+}
+document.getElementById('readBtn').onclick=async()=>{
+ const btn=document.getElementById('readBtn');
+ const calcStatus=document.getElementById('statusCalc');
+ if(!files.length){statusEl.textContent='Pilih screenshot terlebih dahulu.';return;}
+ btn.disabled=true;
+ rows=[];
+ document.getElementById('results').style.display='none';
+ calcStatus.textContent='Menyiapkan pembacaan screenshot…';
+ try{
+  if(typeof Tesseract==='undefined') throw new Error('Mesin OCR belum termuat. Periksa koneksi internet, lalu muat ulang halaman.');
+  renderRows();
+  for(let i=0;i<files.length;i++){
+   statusEl.textContent=`Membaca screenshot ${i+1} dari ${files.length}…`;
+   calcStatus.textContent=`Sedang membaca gambar ${i+1} dari ${files.length}. Mohon tunggu.`;
+   const text=await recognizeBest(files[i],pct=>statusEl.textContent=`Screenshot ${i+1}/${files.length}: OCR ${pct}%`);
+   const reports=extractReports(text);
+   if(reports.length){
+     reports.forEach((r,j)=>addRow(r.vals,`Gambar ${i+1}${reports.length>1?` · Laporan ${j+1}`:''}`));
+   }else{
+     addRow(['','','',''],`Gambar ${i+1} · perlu isi manual`);
+   }
+  }
+  calculateTotals();
+  statusEl.textContent=`Selesai membaca ${files.length} screenshot.`;
+  calcStatus.textContent=`Selesai. ${rows.length} laporan terdeteksi dan dijumlahkan menjadi satu total gabungan.`;
+ }catch(e){
+  console.error(e);
+  statusEl.textContent='Pembacaan gagal: '+(e?.message||String(e));
+  calcStatus.textContent='OCR gagal dijalankan. Pastikan internet aktif dan coba muat ulang halaman. Jika masih gagal, kirim foto pesan ini.';
+ }finally{btn.disabled=false;}
+};
+document.getElementById('clearBtn').onclick=()=>{files=[];filesEl.value='';preview.innerHTML='';statusEl.textContent='Pilihan screenshot dihapus.';document.getElementById('statusCalc').textContent='Pilih screenshot lalu tekan Baca screenshot otomatis.';document.getElementById('results').style.display='none';document.getElementById('readBtn').disabled=true};
+function calculateTotals(){
+ const sums=[0,0,0,0];
+ rows.forEach(r=>r.vals.forEach((v,i)=>sums[i]+=parseNumToken(v)));
+ const tbody=document.getElementById('totals');tbody.innerHTML='';
+ names.forEach((n,i)=>{let tr=document.createElement('tr'),a=document.createElement('td'),b=document.createElement('td');a.className='resource';a.textContent=n;b.className='total';b.textContent=fmt(sums[i]);tr.append(a,b);tbody.appendChild(tr)});
+ lastReport='RoK Alliance Total\\n'+names.map((n,i)=>`${n}: ${fmt(sums[i])}`).join('\\n');
+ document.getElementById('results').style.display='block';
+}
+
+document.getElementById('copyBtn').onclick=async()=>{if(lastReport){await navigator.clipboard.writeText(lastReport);document.getElementById('copyBtn').textContent='Tersalin ✓'}};
+</script>
+<script>
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  window.addEventListener('load', () => navigator.serviceWorker.register('./sw.js').catch(err => console.warn('Service worker gagal:', err)));
+}
+</script>
+</body></html>
