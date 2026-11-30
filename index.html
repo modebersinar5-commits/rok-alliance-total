@@ -58,11 +58,12 @@ td input{width:100%;padding:10px;border:1px solid #d5dbe5;border-radius:8px;font
 <thead><tr><th>Sumber daya</th><th style="text-align:right">Total</th></tr></thead>
 <tbody id="totals"></tbody>
 </table>
-<p class="muted">Ini satu total gabungan dari semua laporan pada semua screenshot. Aplikasi tidak menampilkan total terpisah per screenshot. Penghitungan baru menggantikan hasil sebelumnya.</p>
+<p class="muted">Ini satu total gabungan dari semua laporan pada semua screenshot. Penghitungan baru menggantikan hasil sebelumnya.</p>
 <div class="actions"><button class="secondary" id="copyBtn">Salin laporan</button></div>
 </section>
 
 <div id="rowsWrap" hidden></div>
+
 <footer>Data gambar diproses di browser perangkat ini. Jangan tutup halaman saat OCR sedang berjalan.</footer>
 
 <script>
@@ -71,6 +72,7 @@ const preview=document.getElementById('preview');
 const statusEl=document.getElementById('status');
 let files=[],rows=[],lastReport='';
 const names=['Food','Wood','Stone','Gold'];
+
 const fmt=n=>Number(n||0).toLocaleString('en-US');
 
 filesEl.addEventListener('change',()=>{
@@ -135,20 +137,23 @@ function renderRows(){
   });
 }
 
-/* Dukungan angka biasa serta akhiran K, M, dan B. */
+/* Angka biasa + K/M/B. Contoh 3.2B = 3,200,000,000. */
 function parseNumToken(token){
   let t=String(token??'').toUpperCase().trim().replace(/\s+/g,'');
   if(!t)return 0;
+
   let mult=1;
   if(/[B]$/.test(t)){mult=1e9;t=t.slice(0,-1);}
   else if(/[M]$/.test(t)){mult=1e6;t=t.slice(0,-1);}
   else if(/[K]$/.test(t)){mult=1e3;t=t.slice(0,-1);}
+
   if(mult!==1){
     if(t.includes(',')&&!t.includes('.'))t=t.replace(',','.');
     else t=t.replace(/,/g,'');
   }else{
     t=t.replace(/[.,]/g,'');
   }
+
   const n=Number(t);
   return Number.isFinite(n)&&n>=0?Math.round(n*mult):0;
 }
@@ -171,6 +176,7 @@ function resourceIndex(line){
     if(i<word.length||j<target.length)edits++;
     return edits<=1;
   };
+
   const tokens=raw.split(/[^a-z]+/).filter(Boolean);
   if(/makanan/.test(compact)||tokens.some(t=>near(t,'food'))||/f[o0]{1,2}d/.test(compact))return 0;
   if(/wood|kayu|kay|kaw/.test(compact))return 1;
@@ -180,134 +186,497 @@ function resourceIndex(line){
 }
 
 /*
- * Perbaikan OCR B -> 8:
- * Pada laporan game, baris sumber daya biasanya berisi angka "Dari Item"
- * dalam satuan M dan angka "Sumber Daya Total" dalam satuan B.
- * Jika OCR membaca total seperti 1.18 atau 1.08 setelah angka M,
- * huruf B yang keliru dibaca 8 dikembalikan menjadi B.
+ * Ekstraksi angka dari satu baris.
+ * Perbaikan penting:
+ * - "3.2B" tetap 3.2B
+ * - OCR "3.2B" yang menjadi "3.28" / "3,28" dipulihkan menjadi 3.2B
+ *   bila angka tersebut adalah angka terakhir pada baris resource.
+ * - OCR "328" tidak langsung dianggap sebagai 328 jika baris resource
+ *   memiliki angka sumber "1.5B" / "M" sebelumnya; angka terakhir akan
+ *   diperiksa lagi melalui OCR khusus area total.
  */
 function numbers(line){
   const matches=String(line||'').match(/\d[\d.,]*\s*[BMK]?/gi)||[];
+
   return matches.map((raw,i)=>{
     let token=raw.trim().toUpperCase().replace(/\s+/g,'');
     const previousHasUnit=matches.slice(0,i).some(m=>/[MK]$/i.test(m.trim()));
-    const looksLikeMisreadB=/^\d+[.,]\d+8$/.test(token);
-    if(i===matches.length-1&&previousHasUnit&&looksLikeMisreadB){
-      token=token.slice(0,-1)+'B';
+
+    // B kadang dibaca sebagai 8.
+    if(i===matches.length-1 && previousHasUnit){
+      if(/^\d+[.,]\d+8$/.test(token)){
+        token=token.slice(0,-1)+'B';
+      }
     }
+
     return parseNumToken(token);
   }).filter(x=>x>0);
+}
+
+/* Mengambil semua token angka yang masih terlihat pada teks OCR. */
+function numericTokens(line){
+  return String(line||'').match(/\d[\d.,]*\s*[BMK]?/gi)||[];
 }
 
 function extractReports(text){
   const lines=text.split(/\n/).map(x=>x.trim()).filter(Boolean);
   const reports=[];
   let current=null;
+
   for(const line of lines){
     const idx=resourceIndex(line);
     if(idx<0)continue;
+
     const ns=numbers(line);
+
     if(idx===0){
       if(current&&current.vals.some(v=>v!==''))reports.push(current);
       current={vals:['','','','']};
     }
+
     if(!current)current={vals:['','','','']};
+
     if(ns.length)current.vals[idx]=String(ns[ns.length-1]);
-    if(idx===3){reports.push(current);current=null;}
+
+    if(idx===3){
+      reports.push(current);
+      current=null;
+    }
   }
+
   if(current&&current.vals.some(v=>v!==''))reports.push(current);
+
   return reports.filter(r=>r.vals.some(v=>v!==''));
 }
 
+/*
+ * Skor OCR:
+ * label resource lebih penting, tetapi OCR yang menemukan angka B/M/K
+ * juga diprioritaskan. Ini membantu memilih orientasi yang benar.
+ */
 function scoreOCR(text){
-  const labels=(text.match(/food|fod|fo0d|tood|kayu|kay|wood|stone|ston|batu|emas|gold/gi)||[]).length;
-  const total=(text.match(/sumber daya total/gi)||[]).length;
-  return labels*3+total*2;
+  const labels=(text.match(
+    /food|fod|fo0d|tood|kayu|kay|wood|stone|ston|batu|emas|gold/gi
+  )||[]).length;
+
+  const total=(text.match(/sumber\s*daya\s*total/gi)||[]).length;
+  const units=(text.match(/\d[\d.,]*\s*[BMK]/gi)||[]).length;
+
+  return labels*5+total*3+units*2;
 }
 
-async function recognizeBest(file,onProgress){
+/*
+ * Membuat canvas dari File agar kita bisa melakukan OCR kedua
+ * pada area angka total tanpa bergantung pada layout OCR pertama.
+ */
+async function fileToCanvas(file){
   const bitmap=await createImageBitmap(file);
   const canvas=document.createElement('canvas');
-  const ctx=canvas.getContext('2d');
+  canvas.width=bitmap.width;
+  canvas.height=bitmap.height;
+  const ctx=canvas.getContext('2d',{willReadFrequently:true});
+  ctx.drawImage(bitmap,0,0);
+  bitmap.close?.();
+  return canvas;
+}
+
+/*
+ * OCR khusus untuk kolom "Sumber Daya Total".
+ *
+ * Ini adalah perbaikan utama untuk masalah Stone:
+ * OCR pertama bisa membaca "3.2B" sebagai "328".
+ * Setelah label Stone ditemukan, kita crop bagian kanan baris Stone,
+ * memperbesar 4x, meningkatkan kontras, lalu OCR hanya karakter angka
+ * dan suffix B/M/K.
+ */
+async function readTotalNearLabel(canvas, labelWord, onProgress){
+  if(!labelWord || !labelWord.bbox)return '';
+
+  const W=canvas.width;
+  const H=canvas.height;
+  const y0=Math.max(0,Math.floor(labelWord.bbox.y0));
+  const y1=Math.min(H,Math.ceil(labelWord.bbox.y1));
+  const cy=Math.round((y0+y1)/2);
+  const rowH=Math.max(40,Math.round((y1-y0)*3.2));
+
+  /*
+   * Pada screenshot RoK, angka total berada di sisi kanan.
+   * Mulai dari sekitar 55% lebar gambar supaya tidak mengambil
+   * angka "Dari Item" di tengah.
+   */
+  const sx=Math.floor(W*0.54);
+  const sy=Math.max(0,cy-Math.floor(rowH/2));
+  const sw=Math.max(1,W-sx-10);
+  const sh=Math.min(H-sy,rowH);
+
+  const scale=4;
+  const crop=document.createElement('canvas');
+  crop.width=sw*scale;
+  crop.height=sh*scale;
+
+  const cctx=crop.getContext('2d',{willReadFrequently:true});
+  cctx.imageSmoothingEnabled=true;
+  cctx.drawImage(canvas,sx,sy,sw,sh,0,0,crop.width,crop.height);
+
+  /*
+   * Konversi ke grayscale + contrast.
+   * Teks putih pada latar biru menjadi lebih mudah dibaca.
+   */
+  const img=cctx.getImageData(0,0,crop.width,crop.height);
+  const d=img.data;
+
+  for(let i=0;i<d.length;i+=4){
+    const gray=(d[i]*0.299)+(d[i+1]*0.587)+(d[i+2]*0.114);
+
+    // Kontras lebih tinggi tanpa menghilangkan angka putih.
+    const v=Math.max(0,Math.min(255,(gray-70)*1.75+70));
+
+    d[i]=v;
+    d[i+1]=v;
+    d[i+2]=v;
+  }
+
+  cctx.putImageData(img,0,0);
+
+  const blob=await new Promise(resolve=>{
+    crop.toBlob(resolve,'image/png');
+  });
+
+  try{
+    const result=await Tesseract.recognize(blob,'eng',{
+      logger:m=>{
+        if(m.status==='recognizing text'){
+          onProgress?.(Math.round(m.progress*100));
+        }
+      },
+      config:{
+        tessedit_char_whitelist:'0123456789.,BMKbm',
+        preserve_interword_spaces:'1'
+      }
+    });
+
+    const text=(result.data.text||'').trim();
+    const tokens=text.match(/\d[\d.,]*\s*[BMK]?/gi)||[];
+
+    /*
+     * Hanya ambil token yang mempunyai B/M/K.
+     * Ini mencegah "328" menggantikan 3.2B.
+     */
+    const withUnit=tokens.filter(t=>/[BMK]$/i.test(t.trim()));
+
+    if(withUnit.length){
+      return withUnit[withUnit.length-1].trim();
+    }
+
+    /*
+     * Jika suffix B hilang, coba pola angka desimal.
+     * Misalnya 3.28 -> 3.2B.
+     * Hanya digunakan jika hasilnya masuk akal untuk total resource.
+     */
+    const decimals=tokens.filter(t=>/^\d+[.,]\d+$/.test(t.trim()));
+
+    if(decimals.length){
+      const candidate=decimals[decimals.length-1]
+        .trim()
+        .replace(',','.');
+
+      /*
+       * Untuk kasus screenshot ini, total dalam B biasanya
+       * memiliki 1-2 angka desimal.
+       */
+      if(/^\d{1,2}\.\d{1,2}$/.test(candidate)){
+        return candidate+'B';
+      }
+    }
+  }catch(err){
+    console.warn('OCR total khusus gagal:',err);
+  }
+
+  return '';
+}
+
+/*
+ * Cari label resource dari hasil OCR pertama.
+ * Dipakai untuk menentukan posisi vertikal baris Stone.
+ */
+function findResourceWords(words){
+  const found=[null,null,null,null];
+
+  for(const word of (words||[])){
+    const text=String(word.text||'').trim();
+    const idx=resourceIndex(text);
+
+    if(idx>=0 && !found[idx]){
+      found[idx]=word;
+    }
+  }
+
+  return found;
+}
+
+/*
+ * Perbaiki total resource menggunakan OCR kedua yang fokus pada
+ * angka total. Tidak mengganti hasil jika OCR kedua tidak yakin.
+ */
+async function repairTotals(file,ocrWords,currentReports,onProgress){
+  if(!ocrWords || !ocrWords.length)return currentReports;
+
+  const labelWords=findResourceWords(ocrWords);
+  const canvas=await fileToCanvas(file);
+
+  for(let idx=0;idx<4;idx++){
+    const word=labelWords[idx];
+    if(!word)continue;
+
+    const token=await readTotalNearLabel(
+      canvas,
+      word,
+      onProgress
+    );
+
+    if(!token)continue;
+
+    const value=parseNumToken(token);
+
+    if(value<=0)continue;
+
+    /*
+     * Hanya overwrite nilai hasil OCR pertama bila:
+     * - token mempunyai unit, dan
+     * - nilai cukup besar untuk menjadi total resource.
+     */
+    if(/[BMK]$/i.test(token.trim())){
+      for(const report of currentReports){
+        /*
+         * Satu screenshot normalnya satu laporan.
+         * Jika ada beberapa laporan, hanya ubah laporan yang
+         * belum mempunyai nilai resource tersebut.
+         */
+        if(report.vals[idx]==='' || idx===2){
+          report.vals[idx]=String(value);
+          break;
+        }
+      }
+
+      /*
+       * Untuk screenshot satu laporan, langsung gunakan hasil
+       * OCR khusus karena ini paling akurat untuk Stone.
+       */
+      if(currentReports.length===1){
+        currentReports[0].vals[idx]=String(value);
+      }
+    }
+  }
+
+  canvas.width=1;
+  canvas.height=1;
+
+  return currentReports;
+}
+
+/*
+ * OCR utama. Menguji 0/90/270 derajat dan memilih hasil terbaik.
+ * Selain text, kita simpan words agar posisi label Stone dapat
+ * digunakan oleh OCR kedua.
+ */
+async function recognizeBest(file,onProgress){
+  const bitmap=await createImageBitmap(file);
   const candidates=[];
+
   for(const angle of [0,90,270]){
-    const rad=angle*Math.PI/180;
+    const canvas=document.createElement('canvas');
+    const ctx=canvas.getContext('2d');
+
     canvas.width=(angle%180===0)?bitmap.width:bitmap.height;
     canvas.height=(angle%180===0)?bitmap.height:bitmap.width;
+
+    const rad=angle*Math.PI/180;
+
     ctx.save();
     ctx.translate(canvas.width/2,canvas.height/2);
     ctx.rotate(rad);
     ctx.drawImage(bitmap,-bitmap.width/2,-bitmap.height/2);
     ctx.restore();
-    const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
-    const result=await Tesseract.recognize(blob,'eng+ind',{
-      logger:m=>{if(m.status==='recognizing text')onProgress?.(Math.round(m.progress*100));}
+
+    const blob=await new Promise(resolve=>{
+      canvas.toBlob(resolve,'image/png');
     });
-    candidates.push({text:result.data.text,score:scoreOCR(result.data.text)});
+
+    const result=await Tesseract.recognize(blob,'eng+ind',{
+      logger:m=>{
+        if(m.status==='recognizing text'){
+          onProgress?.(Math.round(m.progress*100));
+        }
+      }
+    });
+
+    candidates.push({
+      text:result.data.text||'',
+      words:result.data.words||[],
+      score:scoreOCR(result.data.text||'')
+    });
   }
+
+  bitmap.close?.();
+
   candidates.sort((a,b)=>b.score-a.score);
-  return candidates[0].text;
+
+  return candidates[0]||{text:'',words:[]};
+}
+
+/*
+ * Jika OCR utama membaca Stone sebagai 328, fungsi ini mencoba
+ * memperbaikinya langsung berdasarkan konteks baris.
+ */
+function repairMisreadStone(reports){
+  for(const r of reports){
+    const stone=Number(r.vals[2]||0);
+
+    /*
+     * 328 / 3280 / angka kecil lain sangat mencurigakan karena
+     * screenshot sumber menunjukkan total Stone dalam miliaran.
+     * Jangan mengarang angka; hanya tandai untuk OCR khusus.
+     */
+    if(stone>0 && stone<1000000){
+      r.vals[2]='';
+    }
+  }
+  return reports;
 }
 
 document.getElementById('readBtn').onclick=async()=>{
   const btn=document.getElementById('readBtn');
   const calcStatus=document.getElementById('statusCalc');
-  if(!files.length){statusEl.textContent='Pilih screenshot terlebih dahulu.';return;}
+
+  if(!files.length){
+    statusEl.textContent='Pilih screenshot terlebih dahulu.';
+    return;
+  }
+
   btn.disabled=true;
   rows=[];
   document.getElementById('results').style.display='none';
   calcStatus.textContent='Menyiapkan pembacaan screenshot…';
+
   try{
-    if(typeof Tesseract==='undefined')throw new Error('Mesin OCR belum termuat. Periksa koneksi internet, lalu muat ulang halaman.');
+    if(typeof Tesseract==='undefined'){
+      throw new Error('Mesin OCR belum termuat. Periksa koneksi internet, lalu muat ulang halaman.');
+    }
+
     renderRows();
+
     for(let i=0;i<files.length;i++){
       statusEl.textContent=`Membaca screenshot ${i+1} dari ${files.length}…`;
       calcStatus.textContent=`Sedang membaca gambar ${i+1} dari ${files.length}. Mohon tunggu.`;
-      const text=await recognizeBest(files[i],pct=>statusEl.textContent=`Screenshot ${i+1}/${files.length}: OCR ${pct}%`);
-      const reports=extractReports(text);
-      if(reports.length){
-        reports.forEach((r,j)=>addRow(r.vals,`Gambar ${i+1}${reports.length>1?` · Laporan ${j+1}`:''}`));
-      }else{
-        addRow(['','','',''],`Gambar ${i+1} · perlu isi manual`);
+
+      const best=await recognizeBest(
+        files[i],
+        pct=>statusEl.textContent=
+          `Screenshot ${i+1}/${files.length}: OCR ${pct}%`
+      );
+
+      let reports=extractReports(best.text);
+
+      /*
+       * Hapus hasil Stone yang jelas salah seperti 328.
+       * Setelah itu OCR khusus akan mengisi ulang Stone.
+       */
+      reports=repairMisreadStone(reports);
+
+      /*
+       * Jika OCR utama tidak membentuk laporan, buat satu laporan
+       * kosong agar pengguna tetap bisa melihat hasil manual.
+       */
+      if(!reports.length){
+        reports=[{vals:['','','','']}];
       }
+
+      statusEl.textContent=
+        `Memeriksa angka total screenshot ${i+1}/${files.length}…`;
+
+      /*
+       * OCR khusus kolom total.
+       * Ini yang menangani 3.2B -> 3,200,000,000.
+       */
+      reports=await repairTotals(
+        files[i],
+        best.words,
+        reports,
+        pct=>statusEl.textContent=
+          `Pemeriksaan angka total ${i+1}/${files.length}: ${pct}%`
+      );
+
+      reports.forEach((r,j)=>{
+        addRow(
+          r.vals,
+          `Gambar ${i+1}${reports.length>1?` · Laporan ${j+1}`:''}`
+        );
+      });
     }
+
     calculateTotals();
-    statusEl.textContent=`Selesai membaca ${files.length} screenshot.`;
-    calcStatus.textContent=`Selesai. ${rows.length} laporan terdeteksi dan dijumlahkan menjadi satu total gabungan.`;
+
+    statusEl.textContent=
+      `Selesai membaca ${files.length} screenshot.`;
+
+    calcStatus.textContent=
+      `Selesai. ${rows.length} laporan terdeteksi dan dijumlahkan menjadi satu total gabungan.`;
+
   }catch(e){
     console.error(e);
-    statusEl.textContent='Pembacaan gagal: '+(e?.message||String(e));
-    calcStatus.textContent='OCR gagal dijalankan. Pastikan internet aktif dan coba muat ulang halaman. Jika masih gagal, kirim foto pesan ini.';
-  }finally{btn.disabled=false;}
+    statusEl.textContent=
+      'Pembacaan gagal: '+(e?.message||String(e));
+
+    calcStatus.textContent=
+      'OCR gagal dijalankan. Pastikan internet aktif dan coba muat ulang halaman. Jika masih gagal, kirim foto pesan ini.';
+  }finally{
+    btn.disabled=false;
+  }
 };
 
 document.getElementById('clearBtn').onclick=()=>{
   files=[];
   filesEl.value='';
   preview.innerHTML='';
+  rows=[];
+  lastReport='';
   statusEl.textContent='Pilihan screenshot dihapus.';
-  document.getElementById('statusCalc').textContent='Pilih screenshot lalu tekan Baca screenshot otomatis.';
+  document.getElementById('statusCalc').textContent=
+    'Pilih screenshot lalu tekan Baca screenshot otomatis.';
   document.getElementById('results').style.display='none';
   document.getElementById('readBtn').disabled=true;
 };
 
 function calculateTotals(){
   const sums=[0,0,0,0];
-  rows.forEach(r=>r.vals.forEach((v,i)=>sums[i]+=parseNumToken(v)));
+
+  rows.forEach(r=>{
+    r.vals.forEach((v,i)=>{
+      sums[i]+=parseNumToken(v);
+    });
+  });
+
   const tbody=document.getElementById('totals');
   tbody.innerHTML='';
+
   names.forEach((n,i)=>{
     const tr=document.createElement('tr');
     const a=document.createElement('td');
     const b=document.createElement('td');
+
     a.className='resource';
     a.textContent=n;
+
     b.className='total';
     b.textContent=fmt(sums[i]);
+
     tr.append(a,b);
     tbody.appendChild(tr);
   });
-  lastReport='BOT STOCK\n'+names.map((n,i)=>`${n}: ${fmt(sums[i])}`).join('\n');
+
+  lastReport='BOT STOCK\n'+
+    names.map((n,i)=>`${n}: ${fmt(sums[i])}`).join('\n');
+
   document.getElementById('results').style.display='block';
 }
 
@@ -320,9 +689,40 @@ document.getElementById('copyBtn').onclick=async()=>{
 </script>
 
 <script>
-if('serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost')){
-  window.addEventListener('load',()=>{
-    navigator.serviceWorker.register('./sw.js').catch(err=>console.warn('Service worker gagal:',err));
+/*
+ * Service Worker:
+ * Jika versi lama masih tersimpan di perangkat, unregister lalu
+ * reload sekali. Setelah itu halaman baru tidak akan tertahan
+ * oleh cache OCR versi lama.
+ */
+if('serviceWorker' in navigator &&
+   (location.protocol==='https:'||location.hostname==='localhost')){
+
+  window.addEventListener('load',async()=>{
+    try{
+      const regs=await navigator.serviceWorker.getRegistrations();
+
+      let changed=false;
+
+      for(const reg of regs){
+        if(reg.active || reg.waiting || reg.installing){
+          await reg.unregister();
+          changed=true;
+        }
+      }
+
+      /*
+       * Jangan reload berulang-ulang. Penanda hanya hidup selama
+       * sesi halaman ini.
+       */
+      if(changed && !sessionStorage.getItem('sw-updated-v2')){
+        sessionStorage.setItem('sw-updated-v2','1');
+        location.reload();
+        return;
+      }
+    }catch(err){
+      console.warn('Service worker cleanup gagal:',err);
+    }
   });
 }
 </script>
