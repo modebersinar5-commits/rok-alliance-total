@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>BOT STOCK</title>
+<title>BOT STOCK • OCR v3</title>
 <link rel="manifest" href="manifest.webmanifest">
 <meta name="theme-color" content="#2457c5">
 <meta name="description" content="Penghitung gabungan sumber daya Rise of Kingdoms">
@@ -294,102 +294,152 @@ async function readTotalNearLabel(canvas, labelWord, onProgress){
 
   const W=canvas.width;
   const H=canvas.height;
+
   const y0=Math.max(0,Math.floor(labelWord.bbox.y0));
   const y1=Math.min(H,Math.ceil(labelWord.bbox.y1));
   const cy=Math.round((y0+y1)/2);
-  const rowH=Math.max(40,Math.round((y1-y0)*3.2));
 
   /*
-   * Pada screenshot RoK, angka total berada di sisi kanan.
-   * Mulai dari sekitar 55% lebar gambar supaya tidak mengambil
-   * angka "Dari Item" di tengah.
+   * IMPORTANT:
+   * Hanya crop kolom "Sumber Daya Total".
+   * Versi sebelumnya mulai dari 54% lebar gambar sehingga
+   * kolom "Dari Item" ikut terbaca. Itu bisa membuat angka
+   * Wood salah menjadi 472.4M.
    */
-  const sx=Math.floor(W*0.54);
-  const sy=Math.max(0,cy-Math.floor(rowH/2));
-  const sw=Math.max(1,W-sx-10);
-  const sh=Math.min(H-sy,rowH);
-
-  const scale=4;
-  const crop=document.createElement('canvas');
-  crop.width=sw*scale;
-  crop.height=sh*scale;
-
-  const cctx=crop.getContext('2d',{willReadFrequently:true});
-  cctx.imageSmoothingEnabled=true;
-  cctx.drawImage(canvas,sx,sy,sw,sh,0,0,crop.width,crop.height);
+  const sx=Math.floor(W*0.70);
+  const ex=Math.floor(W*0.985);
+  const sw=Math.max(1,ex-sx);
 
   /*
-   * Konversi ke grayscale + contrast.
-   * Teks putih pada latar biru menjadi lebih mudah dibaca.
+   * Baris resource pada RoK cukup tinggi. Kita ambil area yang
+   * sempit secara vertikal agar header/footer/background tidak
+   * ikut masuk OCR.
    */
-  const img=cctx.getImageData(0,0,crop.width,crop.height);
-  const d=img.data;
+  const rowHalf=Math.max(
+    34,
+    Math.min(62,Math.round((y1-y0)*2.6))
+  );
 
-  for(let i=0;i<d.length;i+=4){
-    const gray=(d[i]*0.299)+(d[i+1]*0.587)+(d[i+2]*0.114);
+  const sy=Math.max(0,cy-rowHalf);
+  const sh=Math.min(H-sy,rowHalf*2);
 
-    // Kontras lebih tinggi tanpa menghilangkan angka putih.
-    const v=Math.max(0,Math.min(255,(gray-70)*1.75+70));
+  const scale=5;
 
-    d[i]=v;
-    d[i+1]=v;
-    d[i+2]=v;
+  /*
+   * Jalankan beberapa preprocessing. Hasil terbaik dipilih dari
+   * token yang benar-benar mempunyai suffix B/M/K.
+   */
+  const variants=[];
+
+  // Variant 1: gambar asli yang diperbesar
+  {
+    const c=document.createElement('canvas');
+    c.width=sw*scale;
+    c.height=sh*scale;
+
+    const ctx=c.getContext('2d',{willReadFrequently:true});
+    ctx.imageSmoothingEnabled=true;
+    ctx.drawImage(canvas,sx,sy,sw,sh,0,0,c.width,c.height);
+
+    variants.push(c);
   }
 
-  cctx.putImageData(img,0,0);
+  // Variant 2: grayscale + contrast
+  {
+    const c=document.createElement('canvas');
+    c.width=sw*scale;
+    c.height=sh*scale;
 
-  const blob=await new Promise(resolve=>{
-    crop.toBlob(resolve,'image/png');
-  });
+    const ctx=c.getContext('2d',{willReadFrequently:true});
+    ctx.imageSmoothingEnabled=true;
+    ctx.drawImage(canvas,sx,sy,sw,sh,0,0,c.width,c.height);
 
-  try{
-    const result=await Tesseract.recognize(blob,'eng',{
-      logger:m=>{
-        if(m.status==='recognizing text'){
-          onProgress?.(Math.round(m.progress*100));
-        }
-      },
-      config:{
-        tessedit_char_whitelist:'0123456789.,BMKbm',
-        preserve_interword_spaces:'1'
-      }
+    const img=ctx.getImageData(0,0,c.width,c.height);
+    const d=img.data;
+
+    for(let i=0;i<d.length;i+=4){
+      const g=
+        d[i]*0.299+
+        d[i+1]*0.587+
+        d[i+2]*0.114;
+
+      const v=Math.max(
+        0,
+        Math.min(255,(g-55)*2.0+55)
+      );
+
+      d[i]=v;
+      d[i+1]=v;
+      d[i+2]=v;
+    }
+
+    ctx.putImageData(img,0,0);
+    variants.push(c);
+  }
+
+  const candidates=[];
+
+  for(let vi=0;vi<variants.length;vi++){
+    const blob=await new Promise(resolve=>{
+      variants[vi].toBlob(resolve,'image/png');
     });
 
-    const text=(result.data.text||'').trim();
-    const tokens=text.match(/\d[\d.,]*\s*[BMK]?/gi)||[];
+    try{
+      const result=await Tesseract.recognize(blob,'eng',{
+        logger:m=>{
+          if(m.status==='recognizing text'){
+            onProgress?.(Math.round(m.progress*100));
+          }
+        },
+        config:{
+          tessedit_char_whitelist:'0123456789.,BMKbm',
+          psm:'7',
+          preserve_interword_spaces:'1'
+        }
+      });
 
-    /*
-     * Hanya ambil token yang mempunyai B/M/K.
-     * Ini mencegah "328" menggantikan 3.2B.
-     */
-    const withUnit=tokens.filter(t=>/[BMK]$/i.test(t.trim()));
+      const text=(result.data.text||'').trim();
 
-    if(withUnit.length){
-      return withUnit[withUnit.length-1].trim();
-    }
-
-    /*
-     * Jika suffix B hilang, coba pola angka desimal.
-     * Misalnya 3.28 -> 3.2B.
-     * Hanya digunakan jika hasilnya masuk akal untuk total resource.
-     */
-    const decimals=tokens.filter(t=>/^\d+[.,]\d+$/.test(t.trim()));
-
-    if(decimals.length){
-      const candidate=decimals[decimals.length-1]
-        .trim()
-        .replace(',','.');
+      const tokens=text.match(
+        /\d[\d.,]*\s*[BMK]?/gi
+      )||[];
 
       /*
-       * Untuk kasus screenshot ini, total dalam B biasanya
-       * memiliki 1-2 angka desimal.
+       * Prefer tokens with a unit. The total column should contain
+       * exactly one resource total, so the last valid token wins.
        */
-      if(/^\d{1,2}\.\d{1,2}$/.test(candidate)){
-        return candidate+'B';
+      const unitTokens=tokens.filter(
+        t=>/[BMK]$/i.test(t.trim())
+      );
+
+      for(const token of unitTokens){
+        const clean=token.trim().replace(/\s+/g,'');
+        const value=parseNumToken(clean);
+
+        if(value>0){
+          candidates.push({
+            token:clean,
+            value,
+            score:
+              (/[BMK]$/i.test(clean)?100:0)+
+              (text.length<40?20:0)+
+              (vi===1?5:0)
+          });
+        }
       }
+    }catch(err){
+      console.warn('OCR total variant gagal:',err);
     }
-  }catch(err){
-    console.warn('OCR total khusus gagal:',err);
+  }
+
+  /*
+   * Pilih kandidat paling kuat. Karena crop sekarang hanya
+   * kolom total, angka dari kolom "Dari Item" tidak ikut.
+   */
+  candidates.sort((a,b)=>b.score-a.score);
+
+  if(candidates.length){
+    return candidates[0].token;
   }
 
   return '';
@@ -437,33 +487,25 @@ async function repairTotals(file,ocrWords,currentReports,onProgress){
     if(!token)continue;
 
     const value=parseNumToken(token);
-
     if(value<=0)continue;
 
     /*
-     * Hanya overwrite nilai hasil OCR pertama bila:
-     * - token mempunyai unit, dan
-     * - nilai cukup besar untuk menjadi total resource.
+     * Setiap screenshot yang normalnya berisi satu laporan harus
+     * menggunakan angka dari kolom "Sumber Daya Total".
+     *
+     * Jika OCR mendeteksi lebih dari satu laporan pada satu gambar,
+     * jangan menimpa semua baris. Gunakan baris pertama yang belum
+     * memiliki nilai untuk resource tersebut.
      */
-    if(/[BMK]$/i.test(token.trim())){
-      for(const report of currentReports){
-        /*
-         * Satu screenshot normalnya satu laporan.
-         * Jika ada beberapa laporan, hanya ubah laporan yang
-         * belum mempunyai nilai resource tersebut.
-         */
-        if(report.vals[idx]==='' || idx===2){
-          report.vals[idx]=String(value);
-          break;
-        }
-      }
+    if(currentReports.length===1){
+      currentReports[0].vals[idx]=String(value);
+    }else{
+      const target=currentReports.find(
+        r=>r.vals[idx]===''
+      );
 
-      /*
-       * Untuk screenshot satu laporan, langsung gunakan hasil
-       * OCR khusus karena ini paling akurat untuk Stone.
-       */
-      if(currentReports.length===1){
-        currentReports[0].vals[idx]=String(value);
+      if(target){
+        target.vals[idx]=String(value);
       }
     }
   }
@@ -715,8 +757,8 @@ if('serviceWorker' in navigator &&
        * Jangan reload berulang-ulang. Penanda hanya hidup selama
        * sesi halaman ini.
        */
-      if(changed && !sessionStorage.getItem('sw-updated-v2')){
-        sessionStorage.setItem('sw-updated-v2','1');
+      if(changed && !sessionStorage.getItem('sw-updated-v3')){
+        sessionStorage.setItem('sw-updated-v3','1');
         location.reload();
         return;
       }
